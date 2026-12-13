@@ -1,0 +1,340 @@
+/**
+ * Named routines — one store for both "run my bedtime routine" (a voice macro) and
+ * "brief me every morning at 8" (the same thing with a time attached).
+ *
+ * A routine is only saved text. Running it hands that text to an ordinary brain turn,
+ * so every step still goes through tools/dispatch and reports its own real result —
+ * there is deliberately no second execution path here (ARCHITECTURE §3).
+ *
+ * Timed routines fire from the WebView (useBrain) while JARVIS is open, or when it's
+ * opened within CATCH_UP_MIN of the due time. While it's closed the WebView is paused, so
+ * every save also hands the timed ones to a native alarm (RoutineAlarms.kt) that posts
+ * "Time for <name>" at the time. Tapping it opens JARVIS, and useBrain runs the routine
+ * the same way as any other: nothing runs, and nothing counts as run, until then.
+ *
+ * The decisions (day specs, what is due, validation, name matching, the merge with the
+ * PC) are Rust: `core/src/schedule/routines.rs`. This module keeps the effects: storage,
+ * the native alarm and arrival calls, and the clock.
+ */
+
+import { coreCall } from "../core";
+import { makeKV, readJson, writeJson } from "../memory/store";
+import {
+  type RoutineAlarm,
+  type RoutineSchedule,
+  scheduleRoutineAlarms,
+  syncArrivals,
+} from "../platform";
+import { localISODate } from "./store";
+
+export interface Routine {
+  name: string;
+  /** The steps, in plain English — becomes the user turn when the routine runs. */
+  prompt: string;
+  /** HH:MM, or absent for a routine that only runs when asked. */
+  time?: string;
+  /** "daily" | "weekdays" | "weekends" | "mon,wed,fri". */
+  days: string;
+  /** Local date (YYYY-MM-DD) it last ran, so it fires once a day. */
+  lastRun?: string;
+  /** "home": runs when the phone gets home (ArrivalWatcher.kt) instead of at a time. */
+  trigger?: "home";
+  /** When it was last saved (ms) — the newest edit wins a sync (memory/sync.ts). */
+  updatedAt?: number;
+  /** The device whose clock fires it when timed: a routine synced from the PC is
+   *  listed and runs by name here, but its time is the PC's. Absent = this phone. */
+  origin?: "phone" | "pc";
+}
+
+export interface RoutineResult {
+  ok: boolean;
+  summary: string;
+  routine?: Routine;
+}
+
+const KEY = "jarvis.android.routines.v1";
+/** routine key → when it was removed (ms): tombstones for memory/sync.ts. */
+const GONE_KEY = "jarvis.android.routines.gone.v1";
+const kv = makeKV();
+
+/** How long after its due time a routine still counts as "due" — so opening JARVIS at
+ *  8:40 catches an 8:00 briefing, but opening it at 22:00 doesn't brief you on the
+ *  morning. */
+export const CATCH_UP_MIN = 120;
+
+/** Seeded once so a new user has something to say on day one; after that they're
+ *  ordinary routines — edit or remove them like any other. Steps name a device only
+ *  "if" it's set up: tv_control / pc_task aren't advertised without one, and the
+ *  model reports the skip instead of pretending. */
+export const STARTER_ROUTINES: readonly Routine[] = [
+  {
+    name: "movie night",
+    prompt:
+      "If the TV is set up, open Netflix on the TV. If a PC is paired, set the PC's volume to 0. " +
+      "Turn on Do Not Disturb on this phone. Say which steps you skipped because a device isn't set up.",
+    days: "daily",
+  },
+  {
+    name: "bedtime",
+    prompt:
+      "If the TV is set up, turn the TV off. If a PC is paired, lock the PC. " +
+      "Turn on Do Not Disturb on this phone. Say which steps you skipped because a device isn't set up.",
+    days: "daily",
+  },
+];
+const STARTERS_KEY = "jarvis.android.routines.starters.v1";
+
+function load(): Routine[] {
+  const raw = readJson<unknown>(kv, KEY, []);
+  const list = (Array.isArray(raw) ? raw : []).filter(
+    (r): r is Routine => !!r && typeof r.name === "string" && typeof r.prompt === "string",
+  );
+  if (!readJson(kv, STARTERS_KEY, false)) {
+    writeJson(kv, STARTERS_KEY, true);
+    const seeded = coreCall<Routine[]>("schedule.with_starters", list, STARTER_ROUTINES);
+    save(seeded);
+    return seeded;
+  }
+  return list;
+}
+
+function save(list: Routine[]): void {
+  writeJson(kv, KEY, list);
+  schedule(list);
+}
+
+/** The native scheduler's reply to the latest save. */
+let scheduled: Promise<RoutineSchedule | null> = Promise.resolve(null);
+
+/** save() is the one place the list changes, so it's the one place that reschedules. */
+function schedule(list: Routine[]): void {
+  scheduled = scheduleRoutineAlarms(routineAlarms(list));
+  void syncArrivals(homeRoutines(list));
+}
+
+/** The "when I get home" routines this phone watches for (not the PC's), with the day
+ *  each last ran, so a second arrival that day doesn't post a notification that does
+ *  nothing when tapped (tappedRoutine refuses it). */
+export function homeRoutines(list: Routine[]): { name: string; lastRun: string }[] {
+  return coreCall("schedule.home_routines", list);
+}
+
+/** On launch: the native alarms may predate this store (an upgrade, a reinstall). */
+export function syncRoutineAlarms(): void {
+  schedule(load());
+}
+
+/** getDay() indexes a spec covers, or null when the spec isn't understood. The form
+ *  reads a saved spec back into its day picker with it. */
+export function parseDays(spec: string): Set<number> | null {
+  const days = coreCall<number[] | null>("schedule.parse_days", spec);
+  return days ? new Set(days) : null;
+}
+
+/** The timed routines in the shape RoutineAlarms.kt takes. */
+export function routineAlarms(list: Routine[]): RoutineAlarm[] {
+  return coreCall("schedule.routine_alarms", list);
+}
+
+/** What a just-saved timed routine will really do, from the native scheduler's reply to
+ *  that save, so it never promises a notification the phone can't post. */
+export async function timedRoutineNote(r: Routine): Promise<string> {
+  const s = await scheduled;
+  return coreCall("schedule.timed_note", r.time ?? null, s, CATCH_UP_MIN);
+}
+
+/** The routine a tapped notification is for, unless it's gone or already ran on or after
+ *  the notification's day (a WebView reload reads the same tap again). */
+export function tappedRoutine(name: string, date: string): Routine | undefined {
+  const r = load().find((x) => x.name === name);
+  return r && !(r.lastRun && r.lastRun >= date) ? r : undefined;
+}
+
+/** When a routine runs, in words for the screen: "When you ask", "Every day at 08:00",
+ *  "Mon, Wed, Fri at 18:30". Reads days with the same parser that schedules them. */
+export function routineWhen(r: Pick<Routine, "time" | "days" | "origin" | "trigger">): string {
+  return coreCall("schedule.routine_when", r);
+}
+
+/** Exact name wins; otherwise a substring is only accepted when it names one routine. */
+function resolve(list: Routine[], query: string): { hit?: Routine; error?: string } {
+  const res = coreCall<{ hit?: number; error?: string }>(
+    "schedule.resolve_routine",
+    list.map((r) => r.name),
+    query,
+  );
+  return res.hit === undefined ? { error: res.error } : { hit: list[res.hit] };
+}
+
+export function listRoutines(): Routine[] {
+  return load();
+}
+
+export function addRoutine(input: {
+  name: string;
+  prompt: string;
+  time?: string;
+  days?: string;
+  /** "home" (or a time like "when I get home") = run on getting home. */
+  trigger?: string;
+}): RoutineResult {
+  const before = load();
+  const res = coreCall<{ ok: boolean; summary: string; routine?: Routine; list?: Routine[] }>(
+    "schedule.add_routine",
+    before,
+    input,
+    Date.now(),
+  );
+  if (!res.ok || !res.routine || !res.list) return { ok: false, summary: res.summary };
+  save(res.list);
+  markRoutineGone([routineKey(res.routine.name)], 0);
+  return { ok: true, routine: res.routine, summary: res.summary };
+}
+
+/** The on-screen form's save. Unlike a spoken "make a routine…" it won't overwrite a
+ *  different routine that already has the typed name. An edit (`was` = its old name)
+ *  keeps the routine's place in the list and today's run — so changing the steps of a
+ *  routine that already ran doesn't run it again, and one re-timed later today waits
+ *  for tomorrow — and the old name only goes once the new one has passed addRoutine's
+ *  checks. */
+export function saveRoutine(input: Parameters<typeof addRoutine>[0], was?: string): RoutineResult {
+  const list = load();
+  const slot = coreCall<{ at?: number; duplicate?: string }>(
+    "schedule.edit_slot",
+    list.map((r) => r.name),
+    input.name,
+    was ?? null,
+  );
+  if (slot.duplicate) return { ok: false, summary: slot.duplicate };
+  const res = addRoutine(input);
+  if (!res.ok || slot.at === undefined) return res;
+  const edited = coreCall<{ routine: Routine; list: Routine[]; goneKey?: string }>(
+    "schedule.finish_edit",
+    list, // the pre-add list, so this also drops the old name
+    slot.at,
+    res.routine,
+  );
+  if (edited.goneKey !== undefined) markRoutineGone([edited.goneKey]);
+  save(edited.list);
+  return { ...res, routine: edited.routine };
+}
+
+export function removeRoutine(query: string): RoutineResult {
+  const list = load();
+  const { hit, error } = resolve(list, query);
+  if (!hit) return { ok: false, summary: error! };
+  save(list.filter((r) => r !== hit));
+  markRoutineGone([routineKey(hit.name)]);
+  return { ok: true, summary: `Removed the routine “${hit.name}”.` };
+}
+
+export function describeRoutines(): RoutineResult {
+  return { ok: true, summary: coreCall("schedule.describe_routines", load()) };
+}
+
+/** Lets "movie night" on its own run the routine — without the names in the prompt the
+ *  model can't tell a routine from an ordinary request. Names are the user's own text. */
+export function routinesPromptHint(): string {
+  return coreCall(
+    "schedule.routines_prompt_hint",
+    load().map((r) => r.name),
+  );
+}
+
+/** The turn a run hands the brain. */
+export function routineTurn(r: Routine): string {
+  return coreCall("schedule.routine_turn", r.name, r.prompt);
+}
+
+/** Look a routine up for a voice run, and count it as today's run. */
+export function claimRoutine(query: string, now: Date = new Date()): RoutineResult {
+  const list = load();
+  const { hit, error } = resolve(list, query);
+  if (!hit) return { ok: false, summary: error! };
+  hit.lastRun = localISODate(now);
+  save(list);
+  return { ok: true, routine: hit, summary: routineTurn(hit) };
+}
+
+/** Timed routines whose moment has come and that haven't run today. */
+export function dueRoutines(now: Date = new Date()): Routine[] {
+  const list = load();
+  const due = coreCall<number[]>(
+    "schedule.due_routines",
+    list,
+    localISODate(now),
+    now.getHours() * 60 + now.getMinutes(),
+    now.getDay(),
+    CATCH_UP_MIN,
+  );
+  return due.map((i) => list[i]!);
+}
+
+export function markRoutineRan(name: string, now: Date = new Date()): void {
+  const list = load();
+  const r = list.find((x) => x.name === name);
+  if (!r) return;
+  r.lastRun = localISODate(now);
+  save(list);
+}
+
+// ── One memory with the PC (memory/sync.ts) ─────────────────────────────────
+
+/** A routine's identity across devices: its name, lower-cased. */
+export function routineKey(name: string): string {
+  return coreCall("schedule.routine_key", name);
+}
+
+function routineTombstones(): Record<string, number> {
+  return readJson<Record<string, number>>(kv, GONE_KEY, {});
+}
+
+function markRoutineGone(keys: string[], at: number = Date.now()): void {
+  const gone = coreCall<[string, number][]>(
+    "schedule.mark_gone",
+    Object.entries(routineTombstones()),
+    keys,
+    at,
+    Date.now(),
+  );
+  writeJson(kv, GONE_KEY, Object.fromEntries(gone));
+}
+
+/** One routine as both devices send it: days as "daily" or "mon,wed,fri". */
+export interface SyncedRoutine {
+  key: string;
+  ts: number;
+  deleted?: boolean;
+  name?: string;
+  prompt?: string;
+  time?: string;
+  days?: string;
+  trigger?: "home";
+  origin?: "phone" | "pc";
+}
+
+/** Routines added, changed or removed here since `since` (ms; inclusive — a repeat
+ *  is harmless). */
+export function routineChanges(since: number): SyncedRoutine[] {
+  return coreCall(
+    "schedule.routine_changes",
+    load(),
+    Object.entries(routineTombstones()),
+    since,
+    STARTER_ROUTINES,
+  );
+}
+
+/** Merge the PC's routine changes in, newest wins. True when anything here changed. */
+export function applyRoutineChanges(entries: SyncedRoutine[]): boolean {
+  const res = coreCall<{ list: Routine[]; gone: [string, number][]; changed: boolean }>(
+    "schedule.apply_routine_changes",
+    load(),
+    Object.entries(routineTombstones()),
+    entries.slice(0, 1000),
+    STARTER_ROUTINES,
+  );
+  if (res.changed) save(res.list);
+  writeJson(kv, GONE_KEY, Object.fromEntries(res.gone));
+  return res.changed;
+}

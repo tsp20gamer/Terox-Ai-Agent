@@ -1,0 +1,546 @@
+# Status
+
+Current state of the app: **3.1.0** (Android build 3010001, minSdk 24, targetSdk 36). Last reviewed against the
+code 2026-11-28 (last code commit 2026-11-08). History is in git.
+
+- **Live**: run on a real device and confirmed, with the date. Nothing here was re-run for this review, and a later
+  change to the same code can invalidate an older result.
+- **Built**: in source (usually unit-tested), with no recorded device run.
+- **Open**: known bug, limit or missing check.
+
+Test hardware: Samsung SM-E156B (Android 16, no SIM), a paired Windows PC, a Sony KD-55X8500D (Android TV 8.0).
+
+**Published: v3.1.0 (2026-12-04)**, built and signed by the release workflow from its tag. The v3.0.0 GitHub release
+is no longer up, so 2.5.6-RC3 installs update straight to 3.1.0. 3.1.0 was tagged at the developer's call with nothing
+added since 3.0.0 run on a device (chained commands, direct commands from words, learned phrasings, the editor, the
+wake word stopping on swipe, reminder days, emergency numbers): those checks are in [TESTS-NEEDED.md](TESTS-NEEDED.md).
+
+**Device check before 3.0.0, 2026-12-02:** the developer tested the features on the test phone with the release
+dry-run APK of `14c753e` (2.5.6-rc.4, just before the Keenable search backup) and went ahead with the release. No
+per-item results were written down, so the items in [TESTS-NEEDED.md](TESTS-NEEDED.md) stay open until they are; the
+Keenable backup itself has not run on a device.
+
+**JS checks, run 2026-12-04:** `npm test` 1328 passed, 11 skipped (live-model tests); typecheck, lint and web build
+clean. **Rust core, run 2026-12-04:** `cargo test` 308 passed; `cargo fmt` and clippy (host and wasm32) clean. **Native checks, run 2026-11-28:** Kotlin unit tests 178 passed; Rust bridge 3 passed; 10 contract fixtures, 3 release-gate tests and 5 updater build tests passed. **Kotlin, run 2026-12-04 on a plain JVM** (no Android SDK here, so not the Gradle suite): `OperatorCoreTest` 92, `OperatorChainTest` 15 and `WakePreRollTest` 15 passed; `NativeOperator.kt` was not compiled.
+
+**Built 2026-11-28, never run on a device:** PC/WhatsApp requests kept out of model history and the digest; shared
+links dispatched without a model turn; TV mute reported only from a read-back; "RC3"-style tags sorted correctly; one OK
+press on a Netflix show page that doesn't autoplay.
+
+**Built 2026-12-01, never run on a device (unit tests and a compile only):** a background native command that
+throws is logged instead of killing the app; a phone task whose journal write fails still ends (it used to block
+every later task); two `operator_start` calls can't both start; a WhatsApp send counts only when the message box is
+seen emptied; the wake word re-opens the mic after a negative `AudioRecord` read (it could spin a core, deaf); no crash
+on Android 7 stopping a timer; "microphone_mute" in any case can't unmute; the clipboard read from the background
+says Android refused instead of "empty". Home weather follows a pinned place (it used IP geolocation only); the
+forecast's third day is named right west of UTC; news follows the phone's region; °F where the locale reads it.
+
+**Built 2026-12-01, never run on a device (tests, a web build and the Rust checks only):** the brain's pure
+decisions moved to a Rust core (`jarvis-studio-gui/core`, ARCHITECTURE §10) that the WebView loads as WebAssembly
+before rendering; the TypeScript modules that held them call it with the same exports, and their existing tests run
+against the Rust. Check on a phone: the app starts (the `.wasm` loads from the APK's assets), a chat turn, a direct
+command ("turn on the flashlight"), and a quota fallback.
+
+**Built 2026-12-02, never run on a device (tests, a web build and a JVM run of `DirectMatchTest` only):** STOP cancels
+a chat turn's model call in flight instead of waiting it out, and a stopped answer isn't read out; a STOP pressed
+while the speak call was starting no longer leaves JARVIS busy for minutes; the native operator's model call is cut off
+by STOP; contacts are matched in Kotlin over the whole address book (any case, accents, emoji, word order, family
+nicknames, one or two typos, "did you mean"); TeX math is drawn by KaTeX and spoken as words; fenced code blocks in
+replies show with Copy, and HTML/SVG ones (and HTML code artifacts) with Preview through `ArtifactViewer.kt`; ☰ ▸ Docs.
+Device checks in [TESTS-NEEDED.md](TESTS-NEEDED.md).
+
+**Built 2026-12-02, never run on a device or against a live model (unit tests, the Rust checks and a web build
+only): faster answers.** Chat rounds cap the model's thinking by request class (minimal for greetings, low for
+everyday requests, the model's default for very-smart ones; ARCHITECTURE §2) and web search runs with thinking off.
+Model hosts' connections are opened ahead of the call when the mic opens or an ask box is focused, and the ladder
+warms the next host. The system prompt keeps its stable part first for prompt caches. Around the model call: the
+workflow journal re-serialises only the run being saved (a 2 MB journal's save went from 10.75 ms to 1.44 ms in
+Node), a new run is saved once instead of twice, the Tasks sheet refreshes once per burst of saves, speech starts
+before the timing diagnostics, the phone-task poll wakes when JARVIS comes back to the front, one location lookup
+serves 10 minutes, and `remember` no longer waits for the Vertex embedding. Each request's own notes (facts, spoken
+note, task guidance, skills) go after the history so the prompt stays one cacheable prefix on Groq; a Groq route
+whose last reply said its token minute can't fit the prompt is asked last; Qwen 3 on Groq gets `reasoning_effort`
+"none" (or "low" where documented) instead of an undocumented "low". **Chat and GUI restyle:** chat styles
+live in `src/hud/chat.css`; reply cards, grouped user bubbles, a thinking pill and streaming caret, code blocks
+with a language bar and Copy, inline `code`, an auto-growing composer and a "Latest" pill; additive design tokens,
+sheet and control states, home card rows and status banner, Settings slider and Memory empty state, the command
+palette restyled, and destructive buttons (unpair, forget a TV, delete all chats) in the danger style.
+Device checks in [TESTS-NEEDED.md](TESTS-NEEDED.md).
+
+## App, UI and setup
+
+**Live**
+- Boots on arm64; dark launch with light status-bar icons (10-17). Laptop emulator renders boot and onboarding (10-17).
+- Settings index and pages, HUD sheets, Android Back stepping out of them (09-25); home Status panel, cards and sheets
+  (10-18); command palette, style/colour/background/density and card visibility changes (10-23).
+- Chat: photo upload, Markdown tables (10-19); saved chats archive/restore/delete, copy (10-23); tables, charts and
+  flowcharts render (10-24); a message typed while speaking is kept (10-18).
+
+**Built**
+- Two-step first-run setup with live key checks: logic and screens checked on the emulator and in a browser (10-17); on
+  a phone only the two screens were seen. Finishing setup with real keys, the file picker, key links and Back are not
+  recorded on a phone.
+- Editable top bar, Activities and recovery screens (11-05/06, browser only). The intro tour no longer opens on first
+  launch (11-28): setup comes first, and the tour is replay-only (Customize).
+- Simpler phone home (11-28, browser only): the Status card shows only what needs the user ("Needs you"), and the
+  Device, Battery, Network and Action log cards start off (Customize or "show the network card" brings them back).
+- Phone home redesigned (11-30, browser and tests only): words instead of widgets ("Good morning." and the weather
+  as a sentence), up to three things to try (routines first), the answer to what was just asked shown in place, with
+  its result card as a quiet receipt (Clear goes back), and one bar at the bottom whose orb is the talk button (Send
+  once typed, Stop while busy). The tab bar is gone: Chat, Memory, Skills and Ideas are behind the top bar's fixed ☰.
+  The top bar shows no status or Stop; the floating Stop banner shows only over other screens. Routines (run, add,
+  edit) moved into Ideas. A restored chat isn't shown on home. The bar's + holds a photo, a one-request web search
+  (asked in words, so web_search is offered) and a Routines page.
+- Reading files (11-30, tests only): the chat's paperclip and the home bar's + take a PDF (read by Gemini; a
+  Groq-only setup says it needs a Gemini route) or a text file (txt, md, csv, json…, first 20,000 characters, any
+  model). The file is labelled as data, not instructions, and only a marker is kept in history.
+- Shorter phone Settings (11-29, tests only): Voice, API Keys, Intelligence, Devices and Interface, then one Advanced row
+  (closed by default) holding Location, Calendar, Files, Skills, Routing & Quota, Activities & gestures and Ecosystem
+  Health. Search and deep links still reach every page; a deep link to an Advanced page opens with Advanced expanded.
+- 3D home background, the default look (11-30, emulator): Customize ▸ Background ▸ 3D, or "make the background
+  3D". A WebGL point-cloud sphere with HUD rings and dust streaming towards you (`hud/Depth.jsx`, no library),
+  reacting to status, phone tilt and scrolling; 30 fps on a phone, still under reduced motion, CSS background if
+  WebGL is missing. On the emulator: renders in the WebView, animates, tilt events arrive and move it, still alive
+  after 75 s in the background, both loops stop while Settings/setup/a sheet covers the home. Unchecked: the status
+  reactions (no key on the emulator), tilt feel, a real context loss, battery.
+- The orb is a WebGL shader (11-30, emulator: setup screen and bar render; status reactions unchecked): a lit glass sphere with energy veins moving inside, faster and brighter while
+  listening or thinking, pulsing while speaking; the CSS ball is its fallback. Both WebGL views make a fresh canvas
+  per mount and free it on unmount (`hud/gl.js`), so the orb remounting on the bar can't push the background's
+  context out (Chrome keeps ~16).
+- Live tool-call rows in chat and saved tool history (11-08).
+- Agenda add/edit form, Customize move/reset, weather-card icon fix.
+
+**Open**
+- A config change used to kill the app. Fixed by the manifest's `configChanges` list, checked on the emulator only (try
+  a font-size change on a phone). A WebView update still kills the app.
+- HEIC photos are refused. The phone imports theme files but cannot export them.
+- Main-thread work that can freeze the app (from the code, 12-01): listing or reading a granted folder (two
+  content-provider queries per file), `open_app` for a name that misses (rebuilds the launcher list, ~3 s), the
+  wake-word models loading on every 8-minute recycle, and the update check holding its lock through network I/O while
+  app start and the update notification wait on it.
+- Device GPS never works: no location permission is declared, so weather and places use a pinned place or IP
+  geolocation, and the GPS code in `App.jsx` and `tools/location.ts` is dead on a phone.
+
+## Chat, models and tools
+
+**Live**
+- In-app TypeScript brain with Gemini and Groq; benchmark-ranked routing and pooled free providers as fallbacks (09-25).
+  Per-minute limits are waited out, not benched (09-23). Model switches go to logs, with no popup (10-24).
+- Weather, news, web search, page reading, directions, QR image, clipboard (10-23). Search grounding on Gemini 2.5 works
+  while chat runs on Groq (09-27).
+- A single weather lookup answers with no model call (about 1 s); plain notification reads too; single-tool turns skip
+  the second-model completion review, complex ones keep it (10-24).
+- STOP no longer stays latched; Research, Files and Content answers are no longer discarded (10-24).
+
+**Built**
+- Vertex AI routes (no credential on the test phone in the latest runs). Provider-scoped Auto.
+- Smaller per-turn tool palette with `load_tools` (watch for "I can't" instead of loading).
+- Tavily search backup. Gemma thought-part filtering. Imported English skills ([USER_SKILLS.md](USER_SKILLS.md)).
+- Argument validation, duplicate-effect guard, bounded parallel reads, direct volume/timer commands, checked
+  continuation from Tasks, uncertain-outcome handling (11-07/08).
+- Follow-ups to picked agents see the visible conversation, and "Done" after a setup step resumes the original request
+  (11-08). On device, `@phone` recall passed; the first "Done" test failed, and the fix for it was not re-tested.
+- Every round forces a function call, with a `reply` tool for answers; saved answers replay their tool calls
+  (`trace`); a one-step action the user named ends on its receipt with no second model call; per-request timings
+  under Tasks ▸ Tool performance (11-29). An early phone run of repeated torch/DND requests checked against Android
+  got 8/8 right (1/8 before); no full device pass yet.
+- Artifacts (11-30): `make_artifact` makes a web page that runs, a document or code; a card in the chat,
+  ☰ ▸ Artifacts, Share, edit in place. Pages run in `ArtifactViewer.kt`'s separate WebView. Unit-tested
+  with a stubbed writer; no real model has written one yet. Emulator (API 36.1, debug APK, seeded artifacts):
+  a page runs in the viewer with no `ipc`/Tauri objects, its own origin and none of JARVIS's storage; a `tel:`
+  link is dropped; `alert()` and the error bar work; Back closes the viewer, then returns to the list, never
+  out of the app; Share opens Android's sheet with the `.md` file; documents and code render. Version history
+  and Save as PDF (11-30, emulator): stepping through versions, Restore (the replaced version kept), history
+  surviving an app restart, and a saved PDF with headings, lists, quote, table and code all checked. An ANR at
+  launch on that run (RenderThread-bound, build running beside the emulator, laptop 1.4 GB free) didn't come
+  back on a clean cold boot: 0 in 60 s idle, real taps answered. A follow-up keeps the tools the last two answers
+  used, read from their saved calls (12-01, unit tests; it was kept in memory only, so after a restart "make its
+  button blue" could make a new artifact instead of editing). A writer reply that stopped at the model's output limit
+  (Gemini `MAX_TOKENS`, OpenAI-style `length`) is refused, not saved as made (12-01, unit tests). Device checks in
+  [TESTS-NEEDED.md](TESTS-NEEDED.md).
+- The editor (12-02): Edit on an artifact (a text box over its Markdown or code, saved as a version) and
+  `edit_artifact` for JARVIS (read; change one exact part; group `editor`, loaded only by `load_tools`). Unit-tested;
+  no model has used it yet.
+- "Hey Jarvis" stops when JARVIS is swiped out of Recents (12-02): `WakeWordService` is `stopWithTask` and no longer
+  sticky. It used to stay up with its "listening" notification and no working mic (user report, 12-02). Not yet
+  checked on a device.
+- The multi-day bench ladder has not been watched through a real quota exhaustion. The search-grounded Re-rank estimate
+  has never succeeded on a phone.
+
+**Open**
+- Nearby-places search failed live (all public Overpass mirrors timed out, 10-24).
+- Image generation is unavailable on the Gemini free tier.
+- OpenAI-compatible routes cannot receive images, so photos need a Gemini or Vertex route.
+- Semantic memory needs a Vertex credential.
+- Recording is not implemented; opening a saved local file is refused (HTTP/HTTPS only).
+- Weak fallback models can still invent phone facts; guards narrow this, they do not remove it.
+- A plain question once took 26 s and 6 model calls with forced function calls on (11-29). A likely cause is fixed
+  in tests only (11-30): Groq returns a forced call answered in words as a 400, and the ladder asked other models
+  instead of using those words. Not yet confirmed on a phone; the log of that request wasn't kept.
+- A photo question took 58–60 s (11-30, phone, two runs). The new per-request trail showed Gemini answering 503
+  (overloaded) on three models, a hung request waited out to its 30 s timeout, and two models asked twice. The
+  ladder now starts the next model as soon as one fails and records every failure; the same trace replays in
+  about 15 s in `ask.test.ts`. Not yet confirmed on the phone. Google's 503s themselves remain.
+- Agent results' `findings` (web pages, searches) are journaled unclipped and kept 30 days with their run, so the
+  workflow journal can reach megabytes in the ~5 MB of `localStorage` it shares with saved chats. Saves are cheap
+  now (they reuse stored JSON); the size is not bounded.
+
+## Voice
+
+**Live**
+- Push-to-talk (Groq Whisper) and spoken replies; "Hey Jarvis" on-device, foreground and background, with the foreground
+  service (10-23).
+- Whisper wake check: 16/16 real wakes accepted, 7/7 conversation lines about Jarvis ignored, laptop TTS (09-27). A bare
+  "Jarvis, ..." is ignored by design.
+- One-breath commands recorded from the wake engine's own mic stream, including the user's own voice (10-11).
+  End-of-speech detection.
+
+**Built**: wake sensitivity slider; Vertex Chirp as speech-to-text fallback.
+
+**Live 2026-11-29 (SM-E156B, Android 16)**
+- JARVIS holds the assistant role; the assist key over Settings opens the see-through sheet already listening
+  (`setTranslucent` works on Samsung), it answers and steps back to Settings by itself, and the launcher then opens the
+  normal opaque app. Physical gestures (corner swipe, side key) are still unchecked.
+- Instant commands checked against Android: flashlight on/off (camera service), DND on/off (`zen_mode`),
+  vibrate/normal (`mode_ringer`). Home shows no Device/Battery/Network/Action log cards by default.
+- Fixed: Back on the home finished the activity, and the Exit event's `_exit(0)` ended the whole process (wake word,
+  accessibility service; next open a cold start). Back now moves JARVIS to the background; the process survives and
+  Back still closes an open panel first. Fixed: `* ` bullets showed (and were spoken) as asterisks.
+- User-checked the same day: corner swipe / side key, "Hey Jarvis" over an app, cold start, the WhatsApp Send prompt.
+- Fixed and re-checked: STOP marked every recovered shell "cancelling" (active) and ids the native journal had no
+  row for were never answered, so "Working on it… Recovered phone task" stayed up for good; such ids are now
+  dropped. JARVIS in Recents flashed the full app before the sheet (screen recording now goes launcher → sheet).
+  The STOP pill said "PC task active" for JARVIS's own requests and covered the Send/Cancel prompt.
+- Seen once, not explained: the sheet stepped back while a long answer was still being spoken.
+
+**Built 2026-11-28, partly run (see above)**
+- JARVIS as the digital assistant app (Settings → Voice): the assistant gesture opens it already recording, as a sheet
+  over the app the user was in, and it steps back to that app after answering.
+- "Hey Jarvis" said over another app brings up the same sheet (unlocked screen, no phone task running, app control
+  on). It closes by itself 8 s after a wake that asked nothing. Never run on a phone.
+- Tap-to-talk sends when the speaker stops. Checked in desktop Chromium with synthesised speech and noise, not
+  with a phone mic.
+- No model call for: flashlight, Do Not Disturb, silent/vibrate/normal ringer, auto-rotate, lock screen, music
+  pause/resume/next/previous and volume steps (only with no TV paired), alarms with am/pm, the time and date,
+  "call <name>" (still asks), "open <common app>". Home starter chips use these, so a first tap works with no key and no
+  app control.
+- Lighter approval for one message or call: "Send to Mum?" with the exact words, Send / Cancel. Phone tasks and R3
+  keep the full prompt. "App control" on the home card opens a guide that covers Android's "Allow restricted
+  settings" step for sideloaded installs. Capabilities is called Ideas on the phone; Settings ▸ Devices has
+  "Pair a PC or set up your TV".
+
+**Open**
+- No long wake-word soak test; noise, locked-screen wake and long conversation mode untested.
+- Offline, the wake check cannot run and lets wakes through.
+
+## Phone control (native operator)
+
+**Live**
+- Operator loop in Kotlin: planner, executor, independent verifier, durable receipt; a 3 min 22 s task finished while
+  the WebView was frozen (09-23).
+- `open_app`, Settings toggles and lookups, stopwatch, world clock, Play Store and Chrome lookups, Spotify search and
+  play, all checked against ground truth (09-25/26). `tap_point` for apps that hide controls. Free-tier model latency
+  dominates task time.
+- Cross-app STOP overlay; swiping JARVIS from Recents no longer crashes it (09-25).
+- Photo capture proven by the media store (10-19). Hardware model read from Android, not the editable device name; a
+  running timer is cancelled and the removal checked (10-24).
+- Tasks sheet shows real goals after a relaunch (10-18).
+
+**Built**
+- No second `phone_task` in a turn after one acted (10-19) or succeeded (11-08); verified lookup answers keep their
+  values; STOP is restored for consecutive tasks (11-08).
+- Native Room journal and recovery supervisor: instrumented tests exist; no reboot or process-death recovery run on a
+  phone is recorded.
+- Typing into search boxes with a separate placeholder node. `stay_in_app`.
+
+**Open**
+- No mid-task approval or "ask the user": steps needing approval suspend the task.
+- On a phone that lacks a requested setting, the task fails honestly but slowly (about 90 s).
+- The journal deadline JS sets (450 s, `dispatch.ts`) and the operator's 420 s budget don't leave room for its
+  verification, which has no cap: a task verified done after 450 s is reported as rejected by the journal (12-01,
+  from the code).
+
+## One-step phone actions
+
+**Live**: flashlight, volume, brightness, rotation, DND on, grant screens; navigation; WhatsApp message and voice call
+by contact name with approval; notification reply with no UI; notification reading with codes redacted (10-18). Media
+play/pause/volume/mute, lock screen, Clock alarms, timers and reminders, approval denial (10-23). Spotify falls back to
+the operator when direct search stays paused (10-24).
+
+**Built / never run**: SMS and phone calls (no SIM), WhatsApp video call, next/previous track.
+
+**Built 2026-12-03, unit tests and the Rust checks only: the claim words.** A probe of 39 false "done" replies to
+everyday requests, as a free-text answer (Groq answering in words, a provider that can't be forced) would bring them:
+the action/claim word lists caught 10. They caught 34 after adding errands (pay, book, order, add, cancel, lock, note,
+"tell X that…") and states ("Wi-Fi is on.", "Your alarm is set for 6", "Dark mode on.", "I'll remind you"); honest
+answers to the same requests still pass. Still missed: paraphrases ("Priya now knows"), "timer running", and Hindi or
+Hinglish replies ("Torch jal gayi"). Separately, a model that called a tool it doesn't have and then answered
+honestly (`done: false`) had its answer replaced by the refusal meant for it ("Not run: Unknown or unavailable tool.
+Correct the call…"); the answer is now kept unless its words claim something was done.
+
+**Built 2026-12-03, never run on a device (a JVM run of `DirectMatchTest`, and the Android calls compiled against
+Android 14's API jar, not an APK build): emergency numbers.** "Call 112" (911, 999, 108…) used to search Contacts for
+someone called 112, because a number needed five digits; it now reaches the approval card. Android lets only the
+person start an emergency call (an app's `ACTION_CALL` becomes the dialer with the number typed), so instead of
+saying "Calling 112" while nothing rang, JARVIS opens the dialer and says to tap Call. Android's own emergency check
+is used, backed by a short well-known list for phones where telephony can't answer (no SIM).
+
+**Built 2026-12-03, never run on a device (unit tests and the Rust checks only): reminders on the right day.** A
+reminder's "when" used to be read as a time of day only, so "remind me tomorrow at 9am" said at 8 rang an hour
+later, "on Friday at 5pm" rang today, "tonight at 8" rang at 08:00 the next morning and "in 1.5 hours" was 5 hours.
+The parser now reads the day (tomorrow, the day after, a weekday, "25 December", "in 3 days", an ISO date),
+"tonight"/"this evening" for a bare hour, noon, midnight, "7.30pm", "p.m.", decimals, "half an hour", "an hour" and
+spoken numbers; a day it can't place ("next week", "15/01") reads as no time at all instead of the next occurrence.
+Spot checks while fuzzing the parser then found minutes dropped: "half past 7 pm" rang at 19:00, "quarter to 8" at
+8:00, "10 minutes before 5pm" at 17:00, and "twenty five minutes" counted 5. Minutes past and to the hour, offsets
+before and after a time, spoken tens ("twenty-one", "seven thirty pm") and spoken days of the month ("the
+twenty-first of March") are now read.
+The Clock alarm intent only takes HH:MM and rings at the next one, so a reminder for a later day sets no alarm: it
+goes on that day's agenda when it's within the week, and the result says nothing will ring. A time that has passed
+today is filed under tomorrow on the agenda, where its alarm rings.
+
+**Built 2026-12-03, unit tests only: weather with no AI key.** "What's the weather?" and "read my notifications"
+answered "Set up an AI provider" when no key was set up, though neither asks a model (the weather source needs no
+key). Both now run before that check, as the flashlight, timers and alarms already did.
+
+**Built 2026-12-04, unit tests and a scripted-model run only: several commands in one request.** 32 chained
+requests (two to five steps, run one per round and all at once, from chat, WhatsApp and the PC) went through the whole
+brain with only the model and the phone faked. Three faults, all fixed:
+- After an alarm, timer or reminder, the rest of the request never ran: a Clock intent is never confirmed on Android,
+  and an unconfirmed effect refused every later change. "Set an alarm for 7am and turn on do not disturb" set the
+  alarm only, and the reply didn't say DND was skipped. Now only a call that could repeat the unconfirmed effect is
+  refused: the same alarm time, timer length or reminder time, the same person, a phone or PC task whose goal could
+  repeat it, or anything at all after an unconfirmed phone or PC task (`tools.repeats_uncertain`; the phone/PC part
+  was narrowed later the same day, below).
+- "Turn on the torch and do not disturb", "torch on and volume up", "torch on then off" and "dnd, set an alarm" ended
+  on the first step's receipt when the model did one step per round. The one-step ending now also needs the request to
+  ask for nothing else: a part joined on with and/then/a comma/&/aur that asks for something (a verb, a question, a
+  switch, an action's words) sends it the long way. The call's own text, a greeting or "please", and a reason
+  ("…, it's too bright") don't.
+- When a step was unconfirmed the reply opened "I couldn't finish all of that", called the Clock step "(failed)",
+  quoted only the last three steps and ended "Still unconfirmed: An earlier action could not be verified". Now it is
+  "Here's where that stands, sir:" with each step, up to six (five at first), and an unconfirmed one marked "(unconfirmed)"; "couldn't
+  finish" only when a step failed, wasn't approved or never ran. A step refused here (texting from WhatsApp) adds
+  "The rest of that request didn't run."
+When the model does one step and claims both, or a step fails and the reply says it worked, only the completion
+review catches it (it did, with a reviewer that answers like a real one). Device checks in
+[TESTS-NEEDED.md](TESTS-NEEDED.md).
+
+**Built 2026-12-04 (second pass), unit tests, scripted-model runs and JVM tests only: chained commands end to end.**
+Chains still mostly failed after the first pass. Audits of the turn loop, the providers, voice capture and the native
+operator found the faults below; each is fixed and pinned by a test. No real model was available (no keys here), so
+model behaviour is only what scripted replies stand in for.
+- **No model for a chain of direct commands.** "Torch on and dnd on", "turn on the torch, set an alarm for 7am and
+  pause the music", "volume up, volume up" (2–6 parts, every part a direct command; "call X" only last) run step by
+  step without a model (`language.direct_chain`). A failed step doesn't stop the next; STOP is checked between steps;
+  the reply lists each step's own result, and every step's call is saved for the next turn.
+- **Running out of rounds.** A chain of four or more steps stopped after three rounds. The budget now grows while each
+  round moves the request on (up to six rounds; `load_tools` rounds are free), also after an unconfirmed alarm, timer
+  or one-step action (`tools.blocks_progress`: only an unconfirmed phone/PC task, or one this request can't describe,
+  stops it). A request that runs out says "The rest of that request didn't run."
+- **Repeats.** "Volume up twice", "skip three songs": a second volume step or track skip after one that worked is the
+  next step, not a duplicate (`tools.repeatable_step`). Volume up after one whose outcome is unknown is still refused.
+- **Phone task after a one-step action.** "Set an alarm for 7 then open YouTube and play lofi": the phone task was
+  refused as a possible repeat of the alarm. Now only a goal that names the unconfirmed effect (an alarm word, the
+  person messaged, the device switched) is refused. A second phone task is still refused, and the reply says that
+  part was not done; the `phone_task` declaration asks for every phone part in one task.
+- **Ending too early.** One-step answers ended a chain whose second part was joined with "n", "with", "along with",
+  "twice", or named a second subject ("torch on dnd on"); those now go the long way (`one_step.asks_for_more`). The
+  complex-request check counts "aur/phir/plus/;/&/+", two named subjects and a joined subject.
+- **Honest endings.** The completion review now runs on a chain with an unconfirmed step (it used to be skipped), but
+  can only mark it unconfirmed, never succeeded; a reviewer "succeeded" over a step that never ran becomes partial; an
+  all-ok chain no longer opens "I couldn't finish".
+- **Providers.** Gemini 3 400'd when a later round of the same request came from another route (Groq winning the hedge,
+  a fallback Gemini model): such calls now carry Google's signature bypass. An empty or malformed Gemini reply is a
+  provider failure (the next model answers; if none can, the round is asked again unforced). Mistral's 9-character
+  call ids, duplicate Gemini call ids across rounds, and a saved trace replayed after a non-user message (a Gemini 400)
+  are fixed. Groq's call-shaped text ("<function=…>", "to=functions.") is no longer read as an answer.
+- **Voice.** The wake capture cut a chain at its first breath (1 s of quiet; the longest surviving pause was 880 ms) and
+  at 10 s. It now ends on 1.4 s of quiet, 2 s once the speaker has gone on after a pause, and at 15 s; tap-to-talk uses
+  the same rule. A request that a pause ended on "and"/"then"/"aur"/a comma reopens the mic and goes with the rest as
+  one request. A "Hey Jarvis" while busy is no longer dropped silently.
+- **Phone operator** (`OperatorCore.kt`). "Play lofi on YouTube, then message Priya" was rejected as "nothing is
+  playing" once WhatsApp opened; one text to two people was refused as a duplicate in the second chat; "turn on
+  Bluetooth and tell me my security patch level" suspended as R3; the app opened first was whichever app the goal
+  named, not the first part's; a chain that gave up halfway didn't say which parts landed. All fixed; a change part
+  that names a sensitive area, or points back at what a lookup found ("…and revoke it"), stays R3 (SECURITY ▸ accepted
+  risks). `stay_in_app` mid-chain is left to the brain's guidance.
+Device checks in [TESTS-NEEDED.md](TESTS-NEEDED.md) ▸ Chained commands.
+
+**Built 2026-12-04 (third pass), unit tests only: direct commands read from their words, and learned phrasings.**
+- **Words, not sentences.** A direct command is now read word by word (`core/src/language/direct_commands/words.rs`,
+  `intents.rs`): each command has its words ("torch", "flashlight", "do not disturb", on/off/enable/disable), its
+  values (a timer's length, an alarm's time, a volume level, number words included), and every other word must be
+  filler ("please", "the", "now", "can you", "on my phone"). One word that is neither sends the request to the model,
+  as before. "Could you put the flashlight on please", "volume to forty percent", "set a timer for 1 hour 20 minutes",
+  "wake me at seven thirty in the morning", "open up Spotify" now run directly; "turn on the torch so I can see",
+  "don't turn on the torch", "is the torch on?" and "set an alarm for 7:30" (no am/pm) still go to the model.
+- **Learned phrasings.** A request the matcher doesn't know that the model answers with one direct command (a switch,
+  the time or date, an app, a timer, an alarm, a volume level) is noted (`learnedPhrasings.ts`); after the model
+  answers the same words the same way twice, they run directly, in a chain too, and a timer/alarm/volume phrasing reads
+  its value from each new request. Never learned: calls, messages, phone tasks; PC or WhatsApp requests; a reply to
+  JARVIS's question; words that point elsewhere ("it", "when", "tomorrow", "don't", "and"). Memory ▸ Learned phrasings
+  lists them and forgets one. Phone only.
+- Not run on a device or with a live model. Device checks in [TESTS-NEEDED.md](TESTS-NEEDED.md) ▸ Chained commands ▸
+  Third pass.
+
+**Open / limits**
+- On Android 15+ "DND off" only ends JARVIS's own rule; ringer changes are refused while DND is on.
+- Spotify ignores play-from-search. Clock intents are reported as unverified.
+- Calendar provider write/read/delete has never run with permission granted. Without it a draft opens and the reply says
+  to tap save (live 10-24).
+- `show_alarms` did not switch an already open Clock app to the Alarm tab (10-23).
+- Found by reading the code (12-01), not fixed: with no SIM a WhatsApp number's country comes from the phone's
+  language, so a number saved without a country code can reach a stranger (SECURITY N8). A phone call says "Calling"
+  once the intent is accepted, unmute doesn't read the mute state back, track skip with notification access off isn't
+  checked, and `speak` reports ok even when the TTS engine never started (JARVIS then stays mute until restarted).
+
+## Routines and memory
+
+**Live**
+- Timed routines fire while JARVIS is closed (notification, tap to run), including cold start, reboot and time-zone
+  change; Routines card add/edit/remove (10-18). "movie night" starter run (10-17).
+- "When I get home": arrival notification and run; a 15 s Wi-Fi blip is ignored (10-20).
+- Facts and routines sync with the PC, with deletions; a timed routine fires only on its own device (10-19). Fact
+  add/forget (10-23).
+
+**Built**
+- Nightly memory digest: first real run (10-19) saved a guess and a later one re-learned a forgotten fact. Both fixed;
+  no overnight run or switch-off test since.
+- Memory view (facts, timeline, saved chats). Learned-playbook promotion not verified live.
+- "bedtime" starter never run.
+- Fixed 12-01 (unit tests only): a home routine that already ran today isn't announced again on a second arrival (the
+  watcher now gets each routine's last-run day). Built 12-01, no test: a timed routine (or a tapped one) waits for a
+  network instead of failing offline and counting as that day's run.
+
+**Open**
+- Arrival with JARVIS swiped away, and timing under Doze, are unknown.
+- A routine run that fails for another reason (every model down, quota spent) still counts as that day's run.
+
+## Remote PC, WhatsApp and agents
+
+**Live**
+- QR pairing; Tailscale first, then silent LAN upgrade (07-11); device-key auth (10-19).
+- The user approved the phone's biometric prompt, then keyboard input reached the PC and a whole task was handed over
+  and verified (10-23).
+- WebRTC screen: 326 s continuous stream, Back closes the view (10-24).
+
+**Built**
+- Per-task laptop passkey prompt (2.5.1). Task protocol v2 resubscribe.
+- Control-lease countdown and bounded stream recovery (automated tests only). Touch, drag and scroll have not been
+  re-checked since the 10-23 stream failure.
+- Link pings and redial: desktop half probed live (10-05); one real drop and redial seen (10-19).
+- Requests from the PC: transport worked on a device (10-23) but the reply was marked unconfirmed; not re-tested after
+  the review changes.
+- WhatsApp inbound commands: never run on a device. Messages you send yourself never notify, so they cannot reach
+  JARVIS.
+- Agent mode: the row works; Phone, Research, Files and Content turns ran (10-23/24). Scheduler, Browser, Desktop,
+  helper consultation, agent cards and PC-less `read_webpage` research are not verified. See
+  [AGENT_WORKFLOWS.md](AGENT_WORKFLOWS.md).
+- "Turn on my PC" (Wake-on-LAN): the failure path is live (10-20), a successful wake never. The test laptop's Wi-Fi
+  cannot wake it, and the failure advice does not cover that case.
+
+**Gotcha**: Windows Firewall blocks inbound 8765 on the Tailscale adapter unless the rule allows it (the desktop
+`start.py` adds it). Backend changes need a desktop restart.
+
+## TV control
+
+Network ADB from the phone, nothing installed on the TV (ARCHITECTURE §6a).
+
+**Live**
+- Pairing, status, volume and mute, app launch, YouTube search, link and timestamp, pause and resume (09-30 to 10-24);
+  standby and wake by power key; Netflix title and named episode with controls (10-24).
+- "What's on my TV?" and a multi-step visual task with STOP; sharing a YouTube link from the phone to a TV in standby
+  (10-20).
+
+**Built**
+- Comma-separated fallback addresses. Casting what is playing on the phone (no player app on the test phone).
+- Wake-on-LAN from fully off: the MAC is learned, a wake has never succeeded. With Remote start on this TV stays
+  reachable in standby, where a magic packet does nothing.
+- `toggle`, `next`, `previous`, the mute fallback and their gesture mappings (11-08). Mute now fails if the TV's state
+  doesn't change, and is "unverified" if the TV doesn't report it (11-28).
+
+- When both `dispatch` commands fail, play/pause, next and previous fall back to one key press (12-01, tests only;
+  it used to send several keys in one `input keyevent`).
+
+**Open**
+- A TV that changes IP is not rediscovered; pair it again.
+
+**Measured behaviour** (keep in mind when changing `tv.ts`)
+- The phone must be able to reach the TV (same network); first connection needs the on-TV prompt.
+- Netflix ignores title links without `-e source 30`. Cold start shows a profile picker; one OK picks the last profile.
+  At the picker the session reads `state=3, position=0`, so only an advancing position proves playback.
+- Netflix treats play and pause keys as one toggle: read the session first. A model once said "Resumed" with no tool
+  call; claim guards cover media verbs.
+- `screencap` returns nothing while a secure surface (all of Netflix) is on screen.
+- YouTube's TV app updates position only on state changes, its profile picker cannot be detected, and `&t=` was ignored
+  in guest mode. `uiautomator` is blind in Netflix, YouTube and Prime.
+- "Activity not started, ... brought to the front" from `am start` is not a failure.
+- A PC `adb` connection to the same TV can block the phone's.
+
+## Hand gestures
+
+**Live**: after the R8 crash fix, camera start/stop three times with recognition frames and the closed-fist stop
+(release 2.5.3, 11-02).
+
+**Built**: Control/Learn/Tune workspace, guide and custom calibration, activities, swipe-to-scroll (browser and unit
+checks only, 11-04 to 11-08). See [GESTURE-CONTROLS.md](GESTURE-CONTROLS.md).
+
+**Open**: real-hand accuracy, latency, battery, permissions and the native preview overlay are unverified for the
+current UI.
+
+## Updates, packaging and release
+
+**Live**: release APK installs in place and keeps keys, routines and accessibility (2.3.0, 10-18).
+
+**Built**: in-app updater (since RC2). The two-build upgrade on a device (permissions, notification tap, cancellation,
+reboot recovery, data retention, Android 7/8) is pending.
+
+**Open**
+- The v2.5.6-RC3 release was made by hand (the workflow rejected the tag): it has no `android-update.json`, and
+  already-installed RC2 builds sort "RC3" below "rc.2" and are not offered it. A later tag such as `v3.0.0` sorts
+  correctly everywhere.
+- A stable release has no automated device check. Since 2026-12-02 the release workflow no longer runs the foundation
+  gate on plain tags, so a stable tag reaches every user after the workflow's source checks and whatever was checked by
+  hand on the test phone. The gate still holds the Foundation preview (off by default) and the later milestones.
+- Published APKs carry an Android debug certificate (SHA-256 `99b9ab96...31370`). Since 2026-11-28 that same key lives
+  in a password-protected keystore outside the repo (local release build checked; the workflow has not run with the new
+  GitHub secrets). Never replace or lose it.
+- **Before January 2027:** register `com.jarvis.app` for Android developer verification with this key. Google's global
+  rollout starts then; unregistered apps will need an advanced install flow or ADB, including for updates.
+- Play Protect: one report (2026-10-29) of a sideload blocked as "App blocked to protect your device", matching Google's
+  rule for Accessibility and notification access. An appeal was sent; no decision is recorded. Separate consent screens
+  before those grants do not exist yet. Play Store distribution would also need review against its Accessibility policy.
+- **Foundation gate closed**: the live-evidence ledger is empty ([acceptance/FOUNDATION.md](acceptance/FOUNDATION.md)).
+  Ecosystem Health and the foundation preview are built, not device-verified.
+
+Security findings and fix status: [SECURITY.md](SECURITY.md).
+
+## How to verify
+
+From `jarvis-studio-gui/`:
+
+```powershell
+npm run typecheck; npm run lint; npm test; npm run build
+npm run test:tool-evals; npm run test:contracts; npm run test:release-gate
+node --test ../scripts/build-android-update.test.mjs
+npm run check:foundation-gate    # fails until live evidence is recorded
+npm run test:live                # real model; needs GEMINI_API_KEY or GROQ_API_KEY
+```
+
+- Kotlin, from `src-tauri/gen/android`: `.\gradlew.bat :tauri-plugin-phone:testDebugUnitTest` (needs one APK build
+  first). Rust bridge, from `src-tauri`: `cargo test --manifest-path tauri-plugin-phone/Cargo.toml --lib`.
+- Emulator: `scripts/emulator.ps1` (UI and chat only). Camera/R8 regression:
+  [gesture-camera-smoke](../scripts/gesture-camera-smoke/README.md). Browser journeys: `scripts/check-hands-free.py`.
+
+Device harness notes:
+
+- Never `adb shell am force-stop com.jarvis.app`: it disables the accessibility service. Use `adb install -r` or `am
+  start`. To test process death, `run-as com.jarvis.app kill -9 <pid>` (debug build).
+- Android pauses the hidden WebView about 60 s after JARVIS leaves the foreground.
+- Inspect the WebView with `chrome://inspect`; read native prefs on a debug build with `run-as com.jarvis.app cat
+  shared_prefs/<name>.xml`. Logcat tags: `JarvisOperator`, `JarvisWW`, `ArrivalWatcher`, `RoutineAlarms`.
+- Check device claims against Android itself (`settings get`, `getprop`, `dumpsys`), not the reply.
+- Only release builds shrink with R8. Test them separately, and build them where the gitignored `app/proguard-tauri.pro`
+  exists (a fresh git worktree lacks it and the app crashes on launch).
+- A `CARGO_TARGET_DIR` shared between checkouts can package another checkout's plugin.

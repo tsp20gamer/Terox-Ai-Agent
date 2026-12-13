@@ -1,0 +1,76 @@
+#terox-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, #0d1728 0%, #04070d 58%);
+}
+
+#terox-launch[hidden] { display: none; }
+
+.terox-launch-lockup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.terox-launch-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  animation: terox-launch-mark 580ms cubic-bezier(.18,.75,.24,1) both;
+}
+
+.terox-launch-mark::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid #75dcff;
+  border-radius: 50%;
+  animation: terox-launch-ring 640ms 90ms ease-out both;
+}
+
+.terox-launch-mark img {
+  position: relative;
+  display: block;
+  border-radius: 16px;
+}
+
+.terox-launch-word {
+  width: 0;
+  overflow: hidden;
+  color: #eaf5ff;
+  font: 700 32px/1.25 Inter, system-ui, sans-serif;
+  letter-spacing: .14em;
+  animation: terox-launch-word 470ms 275ms cubic-bezier(.2,.8,.2,1) both;
+}
+
+.terox-launch-finished {
+  animation: terox-launch-fade 220ms ease-in both;
+}
+
+@keyframes terox-launch-mark {
+  from { opacity: 0; transform: scale(.58) rotate(-18deg); }
+  to { opacity: 1; transform: scale(1) rotate(0); }
+}
+
+@keyframes terox-launch-ring {
+  from { opacity: .46; transform: scale(.72); }
+  to { opacity: 0; transform: scale(1.75); }
+}
+
+@keyframes terox-launch-word {
+  from { opacity: 0; width: 0; margin-left: 0; }
+  to { opacity: 1; width: 130px; margin-left: 12px; }
+}
+
+@keyframes terox-launch-fade {
+  to { opacity: 0; visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #terox-launch { display: none; }
+}

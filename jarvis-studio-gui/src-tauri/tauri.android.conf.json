@@ -1,0 +1,11 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "TEROX",
+        "backgroundColor": "#04070d"
+      }
+    ]
+  }
+}

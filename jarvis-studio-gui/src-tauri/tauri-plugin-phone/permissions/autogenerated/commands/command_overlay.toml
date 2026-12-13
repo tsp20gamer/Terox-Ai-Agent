@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-command-overlay"
+description = "Enables the command_overlay command without any pre-configured scope."
+commands.allow = ["command_overlay"]
+
+[[permission]]
+identifier = "deny-command-overlay"
+description = "Denies the command_overlay command without any pre-configured scope."
+commands.deny = ["command_overlay"]

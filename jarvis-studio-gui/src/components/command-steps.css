@@ -1,0 +1,190 @@
+.command-steps {
+  position: fixed;
+  z-index: 275;
+  bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  width: min(480px, calc(100% - 28px));
+  max-height: 66dvh;
+  overflow: auto;
+  transform: translateX(-50%);
+  padding: 12px;
+  border: 1px solid #303d54;
+  border-radius: 20px;
+  background: #0e1420;
+  color: #f1f6ff;
+  box-shadow: 0 14px 50px #000b;
+  font-family: var(--body, system-ui);
+}
+.command-steps:has(.command-steps-draft) {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+.command-steps header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 2px 7px;
+}
+.command-steps h2 {
+  flex: 1;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.command-steps h2 small,
+.command-steps-options small {
+  color: #a5b8d4;
+  font-size: 11px;
+  font-weight: 500;
+}
+.command-steps-mark,
+.command-step-icon {
+  display: grid;
+  flex: 0 0 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+}
+.command-steps-mark {
+  background: #182f49;
+  color: #8bc8ff;
+}
+.command-steps-close {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #bfcfc6;
+}
+.command-steps-list {
+  display: grid;
+  gap: 5px;
+  max-height: 31dvh;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.command-steps-permission {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 10px;
+  background: #19392b;
+  color: #a5ebc4;
+  font: inherit;
+  font-size: 13px;
+}
+.command-step {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid #28344b;
+  border-radius: 12px;
+  background: #151d2b;
+}
+.command-step-icon {
+  background: #273550;
+  color: #bbcde5;
+}
+.command-step-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 550;
+}
+.command-step-state {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #b3c2db;
+}
+.command-step--completed {
+  background: #152b21;
+  border-color: #28553e;
+}
+.command-step--completed :is(.command-step-icon, .command-step-state) {
+  color: #91edb8;
+}
+.command-step--completed .command-step-icon {
+  background: #204833;
+}
+.command-step--running .command-step-state {
+  color: #bbc8ff;
+}
+.command-step--waiting_for_approval .command-step-state,
+.command-step--unconfirmed .command-step-state {
+  color: #f2cb8a;
+}
+.command-step--failed .command-step-state {
+  color: #ffaead;
+}
+.command-steps-draft {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+}
+.command-steps-draft label {
+  font-size: 12px;
+  color: #d0e0d6;
+}
+.command-steps-draft :is(textarea, input) {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #303d54;
+  border-radius: 9px;
+  background: #111826;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+.command-steps-draft div {
+  display: flex;
+  justify-content: end;
+  gap: 7px;
+}
+.command-steps-draft button {
+  min-height: 40px;
+  padding: 0 11px;
+  border: 1px solid #364940;
+  border-radius: 9px;
+  background: #202e27;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+.command-steps-draft button[type="submit"]:enabled {
+  color: #10251a;
+  background: #8ae7b4;
+}
+.command-steps-draft button:disabled {
+  opacity: 0.55;
+}
+.command-steps-options {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.command-steps-options button {
+  display: grid;
+  gap: 3px;
+  align-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border-color: #303d54;
+  background: #192638;
+  text-align: start;
+}
+.command-steps :is(button, textarea, input):focus-visible {
+  outline: 2px solid #8ae7b4;
+  outline-offset: 2px;
+}
